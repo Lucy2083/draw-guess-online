@@ -103,7 +103,7 @@ function publicPlayers(room) {
   return [...room.players.values()].map(p => ({ id: p.id, nickname: p.nickname, score: p.score, isHost: p.isHost, stats: p.stats }));
 }
 function settingsSummary(room) {
-  return { categories: room.settings.categories, customCount: room.settings.customWords.length, roundTime: room.roundTime };
+  return { categories: room.settings.categories, customCount: room.settings.customWords.length, roundTime: room.roundTime, roundsPerPlayer: room.roundsPerPlayer };
 }
 function sendRoomState(room) {
   broadcast(room, {
@@ -111,6 +111,7 @@ function sendRoomState(room) {
     players: publicPlayers(room), started: room.started, round: room.round,
     totalRounds: room.totalRounds, roundTime: room.roundTime, timeLeft: room.timeLeft,
     drawerId: room.drawerId, phase: room.phase, settings: settingsSummary(room),
+    roundsPerPlayer: room.roundsPerPlayer,
   });
 }
 function clearTimers(room) {
@@ -139,7 +140,7 @@ function computeTitles(room) {
 function gameEnd(room) {
   clearTimers(room);
   room.started = false; room.phase = 'ended'; room.word = null;
-  broadcast(room, { type: 'game_end', results: computeTitles(room), players: publicPlayers(room) });
+  broadcast(room, { type: 'game_end', results: computeTitles(room), players: publicPlayers(room), totalRounds: room.totalRounds, roundsPerPlayer: room.roundsPerPlayer });
   sendRoomState(room);
 }
 function startRound(room) {
@@ -206,11 +207,11 @@ function endRound(room, reason) {
 }
 function startGame(room) {
   room.started = true; room.round = 0; room.phase = 'lobby';
-  room.totalRounds = room.players.size; // 每人画一次为一局
+  room.totalRounds = room.players.size * room.roundsPerPlayer; // 每人画 roundsPerPlayer 次
   room.pool = buildPool(room.settings);
   for (const p of room.players.values()) { p.score = 0; p.stats = newStats(); }
   broadcast(room, { type: 'clear' });
-  broadcast(room, { type: 'chat', nickname: '系统', text: `游戏开始！共 ${room.totalRounds} 轮，每人轮流画一次。`, system: true });
+  broadcast(room, { type: 'chat', nickname: '系统', text: `游戏开始！共 ${room.totalRounds} 轮，每人画 ${room.roundsPerPlayer} 次，轮流当画手。`, system: true });
   startRound(room);
 }
 
@@ -232,11 +233,12 @@ wss.on('connection', (ws) => {
         : [];
       const code = genCode();
       const settings = { categories, customWords };
+      const roundsPerPlayer = [1, 2, 3].includes(msg.roundsPerPlayer) ? msg.roundsPerPlayer : 1;
       const room = {
         code, codeExpiresAt: Date.now() + 5 * 60 * 1000,
         hostId: ws._playerId, players: new Map(),
         drawerId: null, word: null, category: null,
-        round: 0, totalRounds: 0, roundTime, timeLeft: roundTime,
+        round: 0, totalRounds: 0, roundTime, roundsPerPlayer, timeLeft: roundTime,
         timer: null, choiceTimer: null, interTimer: null,
         started: false, phase: 'lobby', guessed: new Set(),
         settings, pool: buildPool(settings), options: [], skipUsed: false,
@@ -285,17 +287,25 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 房主在开局前修改词库设置
+    // 房主在开局前修改词库设置 / 局数（开局后不可改）
     if (msg.type === 'update_settings') {
       if (!me.isHost || room.started) return;
-      const categories = Array.isArray(msg.categories) ? msg.categories.filter(c => CATEGORIES.includes(c)) : [];
-      const customWords = Array.isArray(msg.customWords)
-        ? msg.customWords.filter(c => c && String(c.word || '').trim()).slice(0, 200)
-            .map(c => ({ word: String(c.word).trim().slice(0, 12), category: String(c.category || '自定义').trim().slice(0, 8) || '自定义' }))
-        : [];
-      room.settings = { categories, customWords };
+      const changed = [];
+      if (Array.isArray(msg.categories)) {
+        room.settings.categories = msg.categories.filter(c => CATEGORIES.includes(c));
+        changed.push('词库');
+      }
+      if (Array.isArray(msg.customWords)) {
+        room.settings.customWords = msg.customWords.filter(c => c && String(c.word || '').trim()).slice(0, 200)
+          .map(c => ({ word: String(c.word).trim().slice(0, 12), category: String(c.category || '自定义').trim().slice(0, 8) || '自定义' }));
+        changed.push('词库');
+      }
+      if ([1, 2, 3].includes(msg.roundsPerPlayer)) {
+        room.roundsPerPlayer = msg.roundsPerPlayer;
+        changed.push('局数');
+      }
       room.pool = buildPool(room.settings);
-      broadcast(room, { type: 'chat', nickname: '系统', text: '房主更新了词库设置', system: true });
+      broadcast(room, { type: 'chat', nickname: '系统', text: changed.length ? `房主更新了${[...new Set(changed)].join('、')}设置` : '房主更新了房间设置', system: true });
       sendRoomState(room);
       return;
     }
