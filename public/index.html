@@ -11,15 +11,20 @@
   --green:#22a06b; --red:#e5484d; --grad:linear-gradient(135deg,#ff6b4a,#ff9e57 55%,#ffb020);
 }
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;background-image:radial-gradient(circle at 15% 0%,#ffe9d6 0,transparent 42%),radial-gradient(circle at 95% 10%,#e7e2ff 0,transparent 40%)}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;background-image:radial-gradient(circle at 15% 0%,#ffe9d6 0,transparent 42%),radial-gradient(circle at 95% 10%,#e7e2ff 0,transparent 40%)}
 button{font-family:inherit;cursor:pointer;border:none;font-size:16px}
 input,select,textarea{font-family:inherit;font-size:16px;padding:12px;border:2px solid var(--line);border-radius:12px;width:100%;background:#fff;color:var(--ink)}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--coral);box-shadow:0 0 0 3px rgba(255,107,74,.15)}
 .hidden{display:none!important}
-.topbar{background:var(--grad);color:#fff;padding:16px;text-align:center;font-size:22px;font-weight:800;letter-spacing:2px;box-shadow:0 4px 20px rgba(255,107,74,.35)}
-.topbar small{display:block;font-size:12px;font-weight:400;letter-spacing:3px;opacity:.9;margin-top:2px}
-.container{max-width:1020px;margin:0 auto;padding:16px 16px 40px}
-.card{background:var(--card);border-radius:20px;padding:20px;box-shadow:0 6px 24px rgba(60,40,120,.08);margin-bottom:14px;border:1px solid #fff}
+.topbar{background:var(--grad);color:#fff;padding:8px 12px;text-align:center;font-size:19px;font-weight:800;letter-spacing:2px;box-shadow:0 4px 20px rgba(255,107,74,.35);flex:none}
+.topbar small{display:inline;font-size:11px;font-weight:400;letter-spacing:2px;opacity:.9;margin-left:10px}
+.container{width:100%;max-width:none;margin:0 auto;padding:10px 14px;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+/* 首页也要塞进一屏：紧凑间距 + 内部滚动兜底（页面本身不滚动） */
+#homeScreen{flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto;scrollbar-width:thin}
+#roomScreen{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.container:has(#roomScreen:not(.hidden)) .footer{display:none}
+.card{background:var(--card);border-radius:16px;padding:14px 16px;box-shadow:0 6px 24px rgba(60,40,120,.08);margin-bottom:10px;border:1px solid #fff}
 .card h2{font-size:19px;margin-bottom:6px}
 .card p{color:var(--muted);line-height:1.65;font-size:14px}
 .tabs{display:flex;gap:10px;margin:14px 0}
@@ -43,27 +48,32 @@ textarea{resize:vertical;min-height:64px;line-height:1.6}
 .settings-summary{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .tag{background:#f1edf9;color:#5b5470;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:700}
 .tag.hot{background:#fff1ec;color:var(--coral-d)}
-/* 房间 */
-.code-box{text-align:center;background:linear-gradient(135deg,#fff,#fff4ec);border:2px dashed var(--coral);border-radius:20px;padding:18px}
-.code-box .label{font-size:14px;color:var(--muted)}
-.code-big{font-size:56px;font-weight:800;letter-spacing:12px;color:var(--coral-d);line-height:1.2;font-family:ui-monospace,Menlo,monospace}
-.code-count{font-size:15px;color:var(--red);margin-top:4px;font-weight:700}
-.code-actions{display:flex;gap:10px;justify-content:center;margin-top:12px;flex-wrap:wrap}
-.room-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
-.word-bar{background:#fff;border-radius:20px;padding:14px 16px;text-align:center;box-shadow:0 6px 24px rgba(60,40,120,.08);margin-bottom:12px;border:1px solid #fff}
-.word-bar .cat{font-size:13px;color:var(--muted)}
-.word-bar .word{font-size:30px;font-weight:800;letter-spacing:6px;margin:4px 0}
-.word-bar .timer{font-size:16px;color:var(--coral-d);font-weight:800}
+/* 房间：紧凑横条，省出高度给画布 */
+.code-box{text-align:center;background:linear-gradient(135deg,#fff,#fff4ec);border:2px dashed var(--coral);border-radius:14px;padding:8px 14px;display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap;flex:none}
+.code-box .label{font-size:13px;color:var(--muted)}
+.code-big{font-size:34px;font-weight:800;letter-spacing:8px;color:var(--coral-d);line-height:1.1;font-family:ui-monospace,Menlo,monospace}
+.code-count{font-size:13px;color:var(--red);font-weight:700}
+.code-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.room-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;flex:none;padding:6px 2px}
+.word-bar{background:#fff;border-radius:14px;padding:8px 14px;text-align:center;box-shadow:0 6px 24px rgba(60,40,120,.08);margin-bottom:8px;border:1px solid #fff;flex:none}
+.word-bar .cat{font-size:12px;color:var(--muted)}
+.word-bar .word{font-size:26px;font-weight:800;letter-spacing:6px;margin:2px 0}
+.word-bar .timer{font-size:14px;color:var(--coral-d);font-weight:800}
 .word-bar .timer.low{color:var(--red);animation:pulse 1s infinite}
 @keyframes pulse{50%{opacity:.5}}
 .word-bar .hint{font-size:14px;color:#6b6480}
 .word-choices{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:8px}
 .word-choices button{background:var(--violet);color:#fff;padding:12px 22px;border-radius:14px;font-weight:800;font-size:17px;box-shadow:0 4px 14px rgba(124,92,255,.35)}
-.layout{display:grid;grid-template-columns:1fr 300px;gap:12px}
-@media(max-width:760px){.layout{grid-template-columns:1fr}.code-big{font-size:44px;letter-spacing:8px}}
-.canvas-wrap{background:#fff;border-radius:20px;padding:12px;box-shadow:0 6px 24px rgba(60,40,120,.08);position:relative;overflow:hidden}
-#canvas{width:100%;height:420px;background:#fff;border:2px solid var(--line);border-radius:14px;touch-action:none;display:block}
-#fxLayer{position:absolute;inset:12px;pointer-events:none;overflow:hidden;border-radius:14px}
+/* 三栏满宽布局：左栏玩家/计分，中间画布，右栏聊天 */
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:250px minmax(0,1fr) 300px;gap:12px}
+.left-col{display:flex;flex-direction:column;gap:12px;min-height:0;overflow-y:auto;scrollbar-width:thin}
+.canvas-wrap{background:#fff;border-radius:16px;padding:10px;box-shadow:0 6px 24px rgba(60,40,120,.08);position:relative;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+#canvas{width:100%;flex:1;min-height:0;background:#fff;border:2px solid var(--line);border-radius:14px;touch-action:none;display:block}
+#fxLayer{position:absolute;inset:10px;pointer-events:none;overflow:hidden;border-radius:14px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center;flex:none}
+.side{display:flex;flex-direction:column;gap:12px;min-height:0}
+.players,.scores{background:#fff;border-radius:16px;padding:12px;box-shadow:0 6px 24px rgba(60,40,120,.08)}
+.chat{background:#fff;border-radius:16px;padding:12px;box-shadow:0 6px 24px rgba(60,40,120,.08);display:flex;flex-direction:column;flex:1;min-height:0}
 .float-emoji{position:absolute;font-size:34px;animation:floatUp 2.2s ease-out forwards}
 @keyframes floatUp{0%{transform:translateY(0) scale(.6);opacity:0}15%{opacity:1;transform:translateY(-14px) scale(1.15)}100%{transform:translateY(-150px) scale(1);opacity:0}}
 .confetti{position:absolute;width:9px;height:14px;top:-14px;animation:confFall 1.6s ease-in forwards}
@@ -73,8 +83,7 @@ textarea{resize:vertical;min-height:64px;line-height:1.6}
 .swatch.active{border-color:var(--ink);transform:scale(1.12)}
 .size-btn{padding:8px 13px;background:#f1edf9;border-radius:10px;font-size:14px;font-weight:700;color:#5b5470}
 .size-btn.active{background:var(--ink);color:#fff}
-.side{display:flex;flex-direction:column;gap:12px}
-.players,.scores{background:#fff;border-radius:20px;padding:14px;box-shadow:0 6px 24px rgba(60,40,120,.08)}
+.players,.scores{background:#fff;border-radius:16px;padding:12px;box-shadow:0 6px 24px rgba(60,40,120,.08)}
 .players h3,.scores h3{font-size:16px;margin-bottom:8px}
 .players li,.scores li{list-style:none;padding:7px 0;border-bottom:1px solid #f4f1fa;font-size:15px;display:flex;justify-content:space-between;align-items:center}
 .players li:last-child,.scores li:last-child{border-bottom:none}
@@ -82,8 +91,7 @@ textarea{resize:vertical;min-height:64px;line-height:1.6}
 .badge{background:var(--coral);color:#fff;font-size:12px;border-radius:6px;padding:2px 6px;margin-left:6px}
 .badge.drawer{background:var(--green)}
 .badge.crown{background:var(--sun);color:#7a5200}
-.chat{background:#fff;border-radius:20px;padding:14px;box-shadow:0 6px 24px rgba(60,40,120,.08);display:flex;flex-direction:column;height:340px}
-.chat h3{font-size:16px;margin-bottom:8px}
+.chat h3{font-size:16px;margin-bottom:8px;flex:none}
 #chatLog{flex:1;overflow-y:auto;font-size:14px;line-height:1.8}
 #chatLog .sys{color:var(--green)}
 #chatLog .me{color:var(--coral-d)}
@@ -121,7 +129,19 @@ textarea{resize:vertical;min-height:64px;line-height:1.6}
 .result-row .rtitle{font-size:14px;color:#7a5200;font-weight:700}
 .result-row .rscore{font-weight:800;color:var(--coral-d)}
 .result-row .rstats{font-size:12px;color:var(--muted)}
-.footer{text-align:center;color:#a39db5;font-size:13px;padding:16px;line-height:1.8}
+.footer{text-align:center;color:#a39db5;font-size:12px;padding:6px;line-height:1.6;flex:none}
+/* 窄屏：画布优先，其余面板纵向排，房间区内部滚动，页面本身仍不滚动 */
+@media(max-width:1100px){.layout{grid-template-columns:220px minmax(0,1fr) 260px}}
+@media(max-width:900px){
+  .topbar{font-size:17px}
+  .layout{display:flex;flex-direction:column;overflow-y:auto;scrollbar-width:thin}
+  .canvas-wrap{flex:none}
+  #canvas{flex:none;height:340px}
+  .left-col{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
+  .side{flex:none}
+  .chat{flex:none;height:300px}
+  .code-big{font-size:28px;letter-spacing:6px}
+}
 </style>
 </head>
 <body>
@@ -174,10 +194,9 @@ textarea{resize:vertical;min-height:64px;line-height:1.6}
         <button class="btn-ghost" id="regenBtn" onclick="regenerateCode()">🔄 重新生成邀请码</button>
       </div>
     </div>
-    <div style="height:12px"></div>
+    
     <div class="room-head">
       <div><strong id="roomInfo">房间</strong> <span id="myRole" style="color:#888"></span>
-        <div class="settings-summary" id="settingsSummary"></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn-green hidden" id="startBtn" onclick="startGame()">▶ 开始游戏</button>
@@ -185,7 +204,7 @@ textarea{resize:vertical;min-height:64px;line-height:1.6}
         <button class="btn-ghost" onclick="leaveRoom()">离开房间</button>
       </div>
     </div>
-    <div style="height:12px"></div>
+    
     <div id="roundBanner"></div>
     <div class="word-bar" id="wordBar">
       <div class="cat" id="wordCat">还没有开始游戏</div>
@@ -196,6 +215,11 @@ textarea{resize:vertical;min-height:64px;line-height:1.6}
       <div style="margin-top:8px"><button class="btn-ghost hidden" id="skipBtn" onclick="skipWord()">🔄 跳过，换一批词（本轮 1 次）</button></div>
     </div>
     <div class="layout">
+      <div class="left-col">
+        <div class="card" style="margin-bottom:0"><h3 style="font-size:15px;margin-bottom:6px">📚 本局词库</h3><div class="settings-summary" id="settingsSummary" style="margin-top:0"></div></div>
+        <div class="players"><h3>👥 玩家</h3><ul id="playerList"></ul></div>
+        <div class="scores"><h3>🏆 计分板</h3><ul id="scoreList"></ul></div>
+      </div>
       <div class="canvas-wrap">
         <canvas id="canvas" width="900" height="560"></canvas>
         <div id="fxLayer"></div>
@@ -223,8 +247,6 @@ textarea{resize:vertical;min-height:64px;line-height:1.6}
         <div class="react-bar" id="reactBar"></div>
       </div>
       <div class="side">
-        <div class="players"><h3>👥 玩家</h3><ul id="playerList"></ul></div>
-        <div class="scores"><h3>🏆 计分板</h3><ul id="scoreList"></ul></div>
         <div class="chat"><h3>💬 猜词聊天</h3><div id="chatLog"></div>
           <div class="chat-row"><input id="chatInput" maxlength="100" placeholder="输入你的答案…" onkeydown="if(event.key==='Enter')sendChat()"><button onclick="sendChat()">发送</button></div>
         </div>
