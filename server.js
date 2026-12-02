@@ -1,5 +1,7 @@
-// 你画我猜 · 联机版服务端
-// 纯内存房间，无数据库、无外部服务。部署到 Zeabur 时只需 Node 服务，监听 process.env.PORT。
+// 你画我猜 · 联机版服务端 v2
+// Node + ws，纯内存房间，无数据库、无外部服务。部署：CloudBase CloudRun / Zeabur，监听 process.env.PORT。
+// 玩法（借鉴 skribbl.io 等成熟玩法）：三选一、随时间揭示提示字、画手可跳过换词、
+// 轮后点赞、表情回应、局末称号；6 位邀请码 5 分钟有效。
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -17,7 +19,7 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-// ---------------- 词库：10 类，每类 32 个，共 320 个 ----------------
+// ---------------- 词库：10 类，每类 32 个 ----------------
 const WORDS = {
   '日常物品': ['雨伞','牙刷','毛巾','镜子','闹钟','台灯','书包','水杯','剪刀','胶水','橡皮','铅笔','钢笔','书桌','椅子','沙发','电视','冰箱','洗衣机','空调','电风扇','手机','电脑','耳机','充电器','钥匙','钱包','手表','眼镜','帽子','围巾','口罩'],
   '动物': ['大熊猫','长颈鹿','袋鼠','企鹅','北极熊','老虎','狮子','大象','猴子','兔子','松鼠','刺猬','孔雀','鸵鸟','海豚','鲸鱼','章鱼','乌龟','蜗牛','蝴蝶','蜜蜂','蚂蚁','蜘蛛','青蛙','蛇','鳄鱼','河马','犀牛','斑马','骆驼','考拉','猫头鹰'],
@@ -32,6 +34,17 @@ const WORDS = {
 };
 const CATEGORIES = Object.keys(WORDS);
 const TOTAL_WORDS = CATEGORIES.reduce((n, c) => n + WORDS[c].length, 0);
+
+const REACTIONS = {
+  egg: { emoji: '🥚', label: '鸡蛋' }, rose: { emoji: '🌹', label: '玫瑰花' },
+  pan: { emoji: '🍳', label: '平底锅' }, slipper: { emoji: '🩴', label: '拖鞋' },
+  heart: { emoji: '❤️', label: '爱心' }, clap: { emoji: '👏', label: '掌声' },
+  laugh: { emoji: '😂', label: '大笑' }, fire: { emoji: '🔥', label: '666' },
+  veg: { emoji: '🥬', label: '菜' }, cow: { emoji: '🐮', label: '牛' },
+};
+const CHOICE_TIMEOUT = 15; // 画手选词限时 15 秒，超时自动选第一个
+const INTERMISSION_MS = 8000; // 每轮结束后的点赞/表情时间
+const REACTION_COOLDOWN_MS = 5000;
 
 // ---------------- 静态文件服务 ----------------
 const server = http.createServer((req, res) => {
@@ -50,11 +63,12 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocket.Server({ server });
 
-// ---------------- 房间状态（内存） ----------------
 // room: { code, codeExpiresAt, hostId, players: Map<ws, player>, drawerId, word, category,
-//         round, roundTime, timeLeft, timer, started, guessed:Set<ws>, roundEndAt }
-const roomsByCode = new Map(); // code -> room
-const roomsByHost = new Map(); // host ws -> room
+//   round, totalRounds, roundTime, timeLeft, timer, choiceTimer, interTimer, started, phase,
+//   guessed:Set, settings:{categories, customWords}, pool, options, skipUsed, likes, likedBy,
+//   hintRevealed:Set, hintStage }
+// player: { id, nickname, score, isHost, stats:{correct, wrong, fastest, drawn, drawnGuessed, likes, eggs, reactions} }
+const roomsByCode = new Map();
 let nextPlayerId = 1;
 
 function genCode() {
@@ -62,118 +76,194 @@ function genCode() {
   do { code = String(Math.floor(100000 + Math.random() * 900000)); } while (roomsByCode.has(code));
   return code;
 }
-function pickWord() {
-  const category = CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
-  const list = WORDS[category];
-  return { category, word: list[Math.floor(Math.random() * list.length)] };
+function newStats() { return { correct: 0, wrong: 0, fastest: 0, drawn: 0, drawnGuessed: 0, likes: 0, eggs: 0, reactions: 0 }; }
+function buildPool(settings) {
+  const pool = [];
+  const cats = (settings.categories && settings.categories.length) ? settings.categories : CATEGORIES;
+  for (const c of cats) for (const w of (WORDS[c] || [])) pool.push({ word: w, category: c });
+  for (const cw of (settings.customWords || [])) {
+    if (cw && cw.word) pool.push({ word: String(cw.word).slice(0, 12), category: String(cw.category || '自定义').slice(0, 8) });
+  }
+  return pool;
+}
+function pickOptions(room) {
+  const pool = room.pool.length ? room.pool : buildPool({ categories: CATEGORIES, customWords: [] });
+  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+  const seen = new Set(); const opts = [];
+  for (const it of shuffled) { if (!seen.has(it.word)) { seen.add(it.word); opts.push(it); } if (opts.length >= 3) break; }
+  return opts.length ? opts : [{ word: '太阳', category: '自然' }];
+}
+function maskedWord(room) {
+  if (!room.word) return '';
+  return [...room.word].map((ch, i) => (room.hintRevealed && room.hintRevealed.has(i)) ? ch : '＿').join('');
 }
 function send(ws, obj) { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
-function broadcast(room, obj, except) {
-  for (const ws of room.players.keys()) if (ws !== except) send(ws, obj);
-}
+function broadcast(room, obj, except) { for (const ws of room.players.keys()) if (ws !== except) send(ws, obj); }
 function publicPlayers(room) {
-  return [...room.players.values()].map(p => ({ id: p.id, nickname: p.nickname, score: p.score, isHost: p.isHost }));
+  return [...room.players.values()].map(p => ({ id: p.id, nickname: p.nickname, score: p.score, isHost: p.isHost, stats: p.stats }));
+}
+function settingsSummary(room) {
+  return { categories: room.settings.categories, customCount: room.settings.customWords.length, roundTime: room.roundTime };
 }
 function sendRoomState(room) {
-  const state = {
-    type: 'room_state', code: room.code,
-    codeExpiresAt: room.codeExpiresAt,
-    players: publicPlayers(room),
-    started: room.started, round: room.round,
-    roundTime: room.roundTime, timeLeft: room.timeLeft,
-    drawerId: room.drawerId,
-  };
-  broadcast(room, state);
+  broadcast(room, {
+    type: 'room_state', code: room.code, codeExpiresAt: room.codeExpiresAt,
+    players: publicPlayers(room), started: room.started, round: room.round,
+    totalRounds: room.totalRounds, roundTime: room.roundTime, timeLeft: room.timeLeft,
+    drawerId: room.drawerId, phase: room.phase, settings: settingsSummary(room),
+  });
+}
+function clearTimers(room) {
+  clearInterval(room.timer); clearTimeout(room.choiceTimer); clearTimeout(room.interTimer);
+  room.timer = null; room.choiceTimer = null; room.interTimer = null;
+}
+function computeTitles(room) {
+  const ps = [...room.players.values()];
+  const sorted = [...ps].sort((a, b) => b.score - a.score);
+  const titleOf = new Map();
+  const give = (p, title) => { if (p && !titleOf.has(p.id)) titleOf.set(p.id, title); };
+  const giveFirst = (candidates, title) => { for (const p of candidates) if (!titleOf.has(p.id)) { titleOf.set(p.id, title); return; } };
+  if (sorted[0]) give(sorted[0], '🏆 猜词之王');
+  const drawerRate = p => p.stats.drawn >= 1 ? p.stats.drawnGuessed / p.stats.drawn : -1;
+  giveFirst([...ps].filter(p => p.stats.drawn >= 1 && p.stats.drawnGuessed > 0 && drawerRate(p) >= 0.5).sort((a, b) => drawerRate(b) - drawerRate(a)), '🎨 灵魂画手');
+  giveFirst([...ps].filter(p => p.stats.fastest > 0).sort((a, b) => b.stats.fastest - a.stats.fastest), '⚡ 手速之王');
+  giveFirst([...ps].filter(p => p.stats.correct > 0).sort((a, b) => b.stats.correct - a.stats.correct), '🔍 火眼金睛');
+  giveFirst([...ps].filter(p => p.stats.wrong >= 3).sort((a, b) => b.stats.wrong - a.stats.wrong), '😂 快乐源泉');
+  giveFirst([...ps].filter(p => p.stats.likes > 0).sort((a, b) => b.stats.likes - a.stats.likes), '🌟 人气画家');
+  giveFirst([...ps].filter(p => p.stats.eggs >= 2).sort((a, b) => b.stats.eggs - a.stats.eggs), '🥚 鸡蛋收割机');
+  giveFirst(ps.filter(p => p.stats.drawn >= 1 && p.stats.drawnGuessed === 0), '🖌️ 人体描边大师');
+  giveFirst(ps.filter(p => p.stats.correct === 0 && p.stats.wrong >= 1), '🤔 思路清奇奖');
+  for (const p of ps) if (!titleOf.has(p.id)) give(p, '✨ 气氛担当');
+  return sorted.map((p, i) => ({ rank: i + 1, id: p.id, nickname: p.nickname, score: p.score, isHost: p.isHost, title: titleOf.get(p.id), stats: p.stats }));
+}
+function gameEnd(room) {
+  clearTimers(room);
+  room.started = false; room.phase = 'ended'; room.word = null;
+  broadcast(room, { type: 'game_end', results: computeTitles(room), players: publicPlayers(room) });
+  sendRoomState(room);
 }
 function startRound(room) {
   const players = [...room.players.entries()];
-  if (players.length < 2) { room.started = false; broadcast(room, { type: 'error', message: '至少需要 2 名玩家才能开始游戏' }); sendRoomState(room); return; }
+  if (players.length < 2) { room.started = false; room.phase = 'lobby'; broadcast(room, { type: 'error', message: '至少需要 2 名玩家才能开始游戏' }); sendRoomState(room); return; }
+  if (room.round >= room.totalRounds) { gameEnd(room); return; }
   room.round += 1;
   const idx = (room.round - 1) % players.length;
   const [drawerWs, drawer] = players[idx];
   room.drawerId = drawer.id;
-  room.guessed = new Set();
-  const { category, word } = pickWord();
-  room.category = category; room.word = word;
-  room.timeLeft = room.roundTime;
-  // 画手看到词，其他人看到下划线
-  for (const [ws, p] of players) {
+  room.guessed = new Set(); room.likes = 0; room.likedBy = new Set(); room.skipUsed = false;
+  room.options = pickOptions(room); room.phase = 'choosing'; room.word = null;
+  send(drawerWs, { type: 'choose_word', round: room.round, totalRounds: room.totalRounds, options: room.options, timeout: CHOICE_TIMEOUT });
+  broadcast(room, { type: 'choosing', round: room.round, totalRounds: room.totalRounds, drawerId: drawer.id, drawerNickname: drawer.nickname }, drawerWs);
+  clearTimeout(room.choiceTimer);
+  room.choiceTimer = setTimeout(() => { if (room.phase === 'choosing') chooseWord(room, room.options[0]); }, CHOICE_TIMEOUT * 1000);
+}
+function chooseWord(room, opt) {
+  if (room.phase !== 'choosing' || !opt) return;
+  clearTimeout(room.choiceTimer);
+  room.word = opt.word; room.category = opt.category; room.phase = 'drawing';
+  room.timeLeft = room.roundTime; room.hintRevealed = new Set(); room.hintStage = 0;
+  const drawer = [...room.players.values()].find(p => p.id === room.drawerId);
+  if (drawer) drawer.stats.drawn += 1;
+  for (const [ws, p] of room.players) {
     send(ws, {
-      type: 'round_start', round: room.round, drawerId: drawer.id,
-      category, timeLeft: room.timeLeft, roundTime: room.roundTime,
-      word: p.id === drawer.id ? word : null,
-      masked: p.id === drawer.id ? word : '＿'.repeat(word.length),
-      players: publicPlayers(room),
+      type: 'round_start', round: room.round, totalRounds: room.totalRounds, drawerId: room.drawerId,
+      category: room.category, timeLeft: room.timeLeft, roundTime: room.roundTime,
+      word: p.id === room.drawerId ? room.word : null,
+      masked: maskedWord(room), players: publicPlayers(room),
     });
   }
   clearInterval(room.timer);
   room.timer = setInterval(() => {
     room.timeLeft -= 1;
+    // 提示：进行到 1/3、2/3 时各揭示一个字（skribbl 式渐进提示）
+    const elapsed = room.roundTime - room.timeLeft;
+    const stage = elapsed >= Math.floor(room.roundTime * 2 / 3) ? 2 : elapsed >= Math.floor(room.roundTime / 3) ? 1 : 0;
+    if (stage > room.hintStage && room.word) {
+      room.hintStage = stage;
+      const hidden = [...room.word].map((_, i) => i).filter(i => !room.hintRevealed.has(i));
+      if (hidden.length > 1) { // 至少留一个字不揭示
+        room.hintRevealed.add(hidden[Math.floor(Math.random() * hidden.length)]);
+        broadcast(room, { type: 'hint', masked: maskedWord(room) });
+      }
+    }
     broadcast(room, { type: 'tick', timeLeft: room.timeLeft });
     if (room.timeLeft <= 0) endRound(room, '时间到');
   }, 1000);
 }
 function endRound(room, reason) {
-  clearInterval(room.timer);
-  const word = room.word;
-  broadcast(room, { type: 'round_end', reason, word, players: publicPlayers(room) });
+  if (room.phase !== 'drawing') return;
+  clearTimers(room);
+  room.phase = 'intermission';
+  const drawer = [...room.players.values()].find(p => p.id === room.drawerId);
+  if (drawer) drawer.stats.drawnGuessed += room.guessed.size;
+  const success = room.guessed.size > 0;
+  broadcast(room, { type: 'round_end', reason, word: room.word, category: room.category, success, likes: room.likes, round: room.round, totalRounds: room.totalRounds, players: publicPlayers(room) });
   room.word = null;
-  // 3 秒后自动进入下一轮（房主仍在且人数够）
-  setTimeout(() => {
-    if (!roomsByCode.has(room.code) && ![...roomsByCode.values()].includes(room)) return;
+  room.interTimer = setTimeout(() => {
     if (room.players.size >= 2 && room.started) startRound(room);
-    else { room.started = false; sendRoomState(room); }
-  }, 3000);
+    else { room.started = false; room.phase = 'lobby'; sendRoomState(room); }
+  }, INTERMISSION_MS);
+}
+function startGame(room) {
+  room.started = true; room.round = 0; room.phase = 'lobby';
+  room.totalRounds = room.players.size; // 每人画一次为一局
+  room.pool = buildPool(room.settings);
+  for (const p of room.players.values()) { p.score = 0; p.stats = newStats(); }
+  broadcast(room, { type: 'clear' });
+  broadcast(room, { type: 'chat', nickname: '系统', text: `游戏开始！共 ${room.totalRounds} 轮，每人轮流画一次。`, system: true });
+  startRound(room);
 }
 
 wss.on('connection', (ws) => {
   ws._playerId = nextPlayerId++;
-  ws._room = null;
+  ws._room = null; ws._lastReactionAt = 0;
 
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
 
-    // ---- 创建房间 ----
     if (msg.type === 'create') {
       const nickname = String(msg.nickname || '房主').slice(0, 12) || '房主';
       const roundTime = [60, 90, 120].includes(msg.roundTime) ? msg.roundTime : 90;
+      const categories = Array.isArray(msg.categories) ? msg.categories.filter(c => CATEGORIES.includes(c)) : [];
+      const customWords = Array.isArray(msg.customWords)
+        ? msg.customWords.filter(c => c && String(c.word || '').trim()).slice(0, 200)
+            .map(c => ({ word: String(c.word).trim().slice(0, 12), category: String(c.category || '自定义').trim().slice(0, 8) || '自定义' }))
+        : [];
       const code = genCode();
+      const settings = { categories, customWords };
       const room = {
         code, codeExpiresAt: Date.now() + 5 * 60 * 1000,
         hostId: ws._playerId, players: new Map(),
         drawerId: null, word: null, category: null,
-        round: 0, roundTime, timeLeft: roundTime, timer: null,
-        started: false, guessed: new Set(),
+        round: 0, totalRounds: 0, roundTime, timeLeft: roundTime,
+        timer: null, choiceTimer: null, interTimer: null,
+        started: false, phase: 'lobby', guessed: new Set(),
+        settings, pool: buildPool(settings), options: [], skipUsed: false,
+        likes: 0, likedBy: new Set(), hintRevealed: new Set(), hintStage: 0,
       };
-      const player = { id: ws._playerId, nickname, score: 0, isHost: true };
+      const player = { id: ws._playerId, nickname, score: 0, isHost: true, stats: newStats() };
       room.players.set(ws, player);
-      roomsByCode.set(code, room); roomsByHost.set(ws, room);
+      roomsByCode.set(code, room);
       ws._room = room;
-      send(ws, { type: 'created', code, codeExpiresAt: room.codeExpiresAt, roundTime, playerId: player.id });
+      send(ws, { type: 'created', code, codeExpiresAt: room.codeExpiresAt, roundTime, playerId: player.id, settings: settingsSummary(room) });
       sendRoomState(room);
       return;
     }
 
-    // ---- 加入房间（6 位邀请码，5 分钟有效） ----
     if (msg.type === 'join') {
       const code = String(msg.code || '').trim();
       const nickname = String(msg.nickname || '玩家').slice(0, 12) || '玩家';
       const room = roomsByCode.get(code);
-      if (!room || Date.now() > room.codeExpiresAt) {
-        send(ws, { type: 'error', message: '邀请码无效或已过期' }); return;
-      }
-      if ([...room.players.values()].some(p => p.nickname === nickname)) {
-        send(ws, { type: 'error', message: '这个昵称已被使用，请换一个' }); return;
-      }
-      const player = { id: ws._playerId, nickname, score: 0, isHost: false };
+      if (!room || Date.now() > room.codeExpiresAt) { send(ws, { type: 'error', message: '邀请码无效或已过期' }); return; }
+      if ([...room.players.values()].some(p => p.nickname === nickname)) { send(ws, { type: 'error', message: '这个昵称已被使用，请换一个' }); return; }
+      const player = { id: ws._playerId, nickname, score: 0, isHost: false, stats: newStats() };
       room.players.set(ws, player);
       ws._room = room;
-      send(ws, { type: 'joined', code, codeExpiresAt: room.codeExpiresAt, roundTime: room.roundTime, playerId: player.id });
+      send(ws, { type: 'joined', code, codeExpiresAt: room.codeExpiresAt, roundTime: room.roundTime, playerId: player.id, settings: settingsSummary(room) });
       broadcast(room, { type: 'chat', nickname: '系统', text: `${nickname} 加入了房间`, system: true });
-      // 如果游戏已在进行，给新玩家补发当前轮次信息
       if (room.started && room.word) {
-        send(ws, { type: 'round_start', round: room.round, drawerId: room.drawerId, category: room.category, timeLeft: room.timeLeft, roundTime: room.roundTime, word: null, masked: '＿'.repeat(room.word.length), players: publicPlayers(room) });
+        send(ws, { type: 'round_start', round: room.round, totalRounds: room.totalRounds, drawerId: room.drawerId, category: room.category, timeLeft: room.timeLeft, roundTime: room.roundTime, word: null, masked: maskedWord(room), players: publicPlayers(room) });
       }
       sendRoomState(room);
       return;
@@ -184,7 +274,6 @@ wss.on('connection', (ws) => {
     const me = room.players.get(ws);
     if (!me) return;
 
-    // ---- 房主重新生成邀请码 ----
     if (msg.type === 'regenerate') {
       if (!me.isHost) return;
       roomsByCode.delete(room.code);
@@ -196,27 +285,46 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // ---- 开始游戏 / 再来一局 ----
-    if (msg.type === 'start') {
-      if (!me.isHost) return;
-      room.started = true; room.round = 0;
-      for (const p of room.players.values()) p.score = 0;
-      broadcast(room, { type: 'clear' });
-      startRound(room);
-      return;
-    }
-    if (msg.type === 'play_again') {
-      if (!me.isHost) return;
-      room.started = true; room.round = 0;
-      for (const p of room.players.values()) p.score = 0;
-      broadcast(room, { type: 'clear' });
-      startRound(room);
+    // 房主在开局前修改词库设置
+    if (msg.type === 'update_settings') {
+      if (!me.isHost || room.started) return;
+      const categories = Array.isArray(msg.categories) ? msg.categories.filter(c => CATEGORIES.includes(c)) : [];
+      const customWords = Array.isArray(msg.customWords)
+        ? msg.customWords.filter(c => c && String(c.word || '').trim()).slice(0, 200)
+            .map(c => ({ word: String(c.word).trim().slice(0, 12), category: String(c.category || '自定义').trim().slice(0, 8) || '自定义' }))
+        : [];
+      room.settings = { categories, customWords };
+      room.pool = buildPool(room.settings);
+      broadcast(room, { type: 'chat', nickname: '系统', text: '房主更新了词库设置', system: true });
+      sendRoomState(room);
       return;
     }
 
-    // ---- 画画同步（仅画手） ----
+    if (msg.type === 'start' || msg.type === 'play_again') {
+      if (!me.isHost) return;
+      startGame(room);
+      return;
+    }
+
+    // 画手选词 / 跳过换词（每轮限跳过 1 次）
+    if (msg.type === 'choose_word') {
+      if (room.drawerId !== me.id || room.phase !== 'choosing') return;
+      const opt = room.options.find(o => o.word === String(msg.word || ''));
+      if (opt) chooseWord(room, opt);
+      return;
+    }
+    if (msg.type === 'skip_word') {
+      if (room.drawerId !== me.id || room.phase !== 'choosing' || room.skipUsed) return;
+      room.skipUsed = true;
+      clearTimeout(room.choiceTimer);
+      room.options = pickOptions(room);
+      send(ws, { type: 'choose_word', round: room.round, totalRounds: room.totalRounds, options: room.options, timeout: CHOICE_TIMEOUT });
+      room.choiceTimer = setTimeout(() => { if (room.phase === 'choosing') chooseWord(room, room.options[0]); }, CHOICE_TIMEOUT * 1000);
+      return;
+    }
+
     if (msg.type === 'draw') {
-      if (room.drawerId !== me.id || !room.started) return;
+      if (room.drawerId !== me.id || !room.started || room.phase !== 'drawing') return;
       broadcast(room, { type: 'draw', draw: msg.draw }, ws);
       return;
     }
@@ -226,20 +334,50 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // ---- 猜词聊天 ----
+    // 轮后点赞（每人每轮限 1 次，仅非画手，在轮间可点）
+    if (msg.type === 'like') {
+      if (room.phase !== 'intermission' || room.drawerId === me.id || room.likedBy.has(ws)) return;
+      room.likedBy.add(ws); room.likes += 1;
+      const drawer = [...room.players.values()].find(p => p.id === room.drawerId);
+      if (drawer) drawer.stats.likes += 1;
+      broadcast(room, { type: 'like_update', likes: room.likes });
+      broadcast(room, { type: 'chat', nickname: '系统', text: `${me.nickname} 给这幅画点了个赞 👍`, system: true });
+      return;
+    }
+
+    // 表情回应（猜词者发给画手，5 秒冷却防刷）
+    if (msg.type === 'reaction') {
+      const r = REACTIONS[msg.icon];
+      if (!r) return;
+      if (room.drawerId === me.id) return;
+      if (Date.now() - ws._lastReactionAt < REACTION_COOLDOWN_MS) { send(ws, { type: 'error', message: '表情发得太快了，歇 5 秒再发' }); return; }
+      ws._lastReactionAt = Date.now();
+      const drawer = [...room.players.values()].find(p => p.id === room.drawerId);
+      if (drawer) { drawer.stats.reactions += 1; if (msg.icon === 'egg') drawer.stats.eggs += 1; }
+      broadcast(room, { type: 'reaction', from: me.nickname, fromId: me.id, icon: msg.icon, emoji: r.emoji, label: r.label });
+      broadcast(room, { type: 'chat', nickname: '系统', text: `${me.nickname} 给画手送了一个 ${r.emoji}${r.label}`, system: true });
+      return;
+    }
+
     if (msg.type === 'chat') {
       const text = String(msg.text || '').trim().slice(0, 100);
       if (!text) return;
-      if (room.started && room.word && room.drawerId !== me.id && !room.guessed.has(ws) && text === room.word) {
+      if (room.started && room.phase === 'drawing' && room.word && room.drawerId !== me.id && !room.guessed.has(ws) && text === room.word) {
         room.guessed.add(ws);
-        const points = Math.max(5, room.timeLeft); // 按剩余时间计分
-        me.score += points;
+        const points = Math.max(5, room.timeLeft);
+        me.score += points; me.stats.correct += 1;
+        me.stats.fastest = Math.max(me.stats.fastest, room.timeLeft);
         const drawer = [...room.players.values()].find(p => p.id === room.drawerId);
         if (drawer) drawer.score += 10;
+        broadcast(room, { type: 'guess_correct', nickname: me.nickname, points, players: publicPlayers(room) });
         broadcast(room, { type: 'chat', nickname: '系统', text: `${me.nickname} 猜对了！+${points} 分`, system: true });
         broadcast(room, { type: 'score_update', players: publicPlayers(room) });
         if (room.guessed.size >= room.players.size - 1) endRound(room, '全部猜对');
       } else {
+        if (room.started && room.phase === 'drawing' && room.word && room.drawerId !== me.id && !room.guessed.has(ws)) {
+          me.stats.wrong += 1;
+          send(ws, { type: 'guess_wrong' }); // 仅发给猜错的人：抖动 + 红闪
+        }
         broadcast(room, { type: 'chat', nickname: me.nickname, text });
       }
       return;
@@ -252,15 +390,15 @@ wss.on('connection', (ws) => {
     const me = room.players.get(ws);
     room.players.delete(ws);
     if (me && me.isHost) {
-      clearInterval(room.timer);
+      clearTimers(room);
       broadcast(room, { type: 'room_closed', message: '房主已离开，房间解散' });
       roomsByCode.delete(room.code);
-      roomsByHost.delete(ws);
       for (const other of room.players.keys()) other._room = null;
     } else {
       if (me) broadcast(room, { type: 'chat', nickname: '系统', text: `${me.nickname} 离开了房间`, system: true });
-      if (room.started && room.drawerId === (me && me.id)) endRound(room, '画手离开了');
-      sendRoomState(room);
+      if (room.started && room.phase === 'drawing' && room.drawerId === (me && me.id)) endRound(room, '画手离开了');
+      else if (room.started && room.phase === 'choosing' && room.drawerId === (me && me.id)) { clearTimers(room); room.started = false; room.phase = 'lobby'; sendRoomState(room); }
+      else sendRoomState(room);
     }
   });
   ws.on('error', () => {});
