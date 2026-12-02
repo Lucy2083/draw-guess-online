@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>你画我猜 · 联机版</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f1ea;color:#2b2b2b;min-height:100vh}
+button{font-family:inherit;cursor:pointer;border:none;border-radius:10px;font-size:16px}
+input,select{font-family:inherit;font-size:16px;padding:12px;border:2px solid #ddd;border-radius:10px;width:100%;background:#fff}
+input:focus,select:focus{outline:none;border-color:#e2572b}
+.hidden{display:none!important}
+.topbar{background:#e2572b;color:#fff;padding:14px 16px;text-align:center;font-size:20px;font-weight:700;letter-spacing:2px}
+.container{max-width:960px;margin:0 auto;padding:16px}
+.card{background:#fff;border-radius:16px;padding:20px;box-shadow:0 2px 12px rgba(0,0,0,.08);margin-bottom:16px}
+.card h2{font-size:19px;margin-bottom:8px}
+.card p{color:#666;line-height:1.6;font-size:14px}
+.tabs{display:flex;gap:10px;margin:16px 0}
+.tabs button{flex:1;padding:12px;background:#eee;color:#555}
+.tabs button.active{background:#e2572b;color:#fff}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:14px;color:#555;margin-bottom:6px}
+.btn-primary{background:#e2572b;color:#fff;width:100%;padding:14px;font-weight:700}
+.btn-primary:disabled{background:#ccc}
+.btn-green{background:#1a7f4b;color:#fff;padding:12px 18px;font-weight:700}
+.btn-ghost{background:#eee;color:#333;padding:10px 14px}
+.err{color:#d33;font-size:14px;min-height:20px;margin-top:8px;text-align:center}
+.code-box{text-align:center;background:#fff7ed;border:2px dashed #e2572b;border-radius:16px;padding:16px}
+.code-box .label{font-size:14px;color:#888}
+.code-big{font-size:56px;font-weight:800;letter-spacing:12px;color:#e2572b;line-height:1.2;font-family:monospace}
+.code-count{font-size:15px;color:#d33;margin-top:4px}
+.code-actions{display:flex;gap:10px;justify-content:center;margin-top:12px}
+.room-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.word-bar{background:#fff;border-radius:16px;padding:14px 16px;text-align:center;box-shadow:0 2px 12px rgba(0,0,0,.08);margin-bottom:12px}
+.word-bar .cat{font-size:13px;color:#888}
+.word-bar .word{font-size:28px;font-weight:800;letter-spacing:6px;margin:4px 0}
+.word-bar .timer{font-size:16px;color:#e2572b;font-weight:700}
+.word-bar .hint{font-size:14px;color:#666}
+.layout{display:grid;grid-template-columns:1fr 300px;gap:12px}
+@media(max-width:760px){.layout{grid-template-columns:1fr}.code-big{font-size:44px;letter-spacing:8px}}
+.canvas-wrap{background:#fff;border-radius:16px;padding:12px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+#canvas{width:100%;height:420px;background:#fff;border:2px solid #eee;border-radius:12px;touch-action:none;display:block}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.swatch{width:32px;height:32px;border-radius:50%;border:3px solid transparent;cursor:pointer}
+.swatch.active{border-color:#333;transform:scale(1.1)}
+.size-btn{padding:8px 12px;background:#eee;border-radius:8px;font-size:14px}
+.size-btn.active{background:#333;color:#fff}
+.side{display:flex;flex-direction:column;gap:12px}
+.players,.scores{background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+.players h3,.scores h3{font-size:16px;margin-bottom:8px}
+.players li,.scores li{list-style:none;padding:6px 0;border-bottom:1px solid #f0f0f0;font-size:15px;display:flex;justify-content:space-between}
+.players li:last-child,.scores li:last-child{border-bottom:none}
+.badge{background:#e2572b;color:#fff;font-size:12px;border-radius:6px;padding:2px 6px;margin-left:6px}
+.badge.drawer{background:#1a7f4b}
+.chat{background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 12px rgba(0,0,0,.08);display:flex;flex-direction:column;height:340px}
+.chat h3{font-size:16px;margin-bottom:8px}
+#chatLog{flex:1;overflow-y:auto;font-size:14px;line-height:1.7}
+#chatLog .sys{color:#1a7f4b}
+#chatLog .me{color:#e2572b}
+.chat-row{display:flex;gap:8px;margin-top:8px}
+.chat-row input{flex:1}
+.chat-row button{background:#e2572b;color:#fff;padding:0 18px}
+.footer{text-align:center;color:#999;font-size:13px;padding:16px;line-height:1.8}
+</style>
+</head>
+<body>
+<div class="topbar">✏️ 你画我猜 · 联机版</div>
+<div class="container">
+
+  <!-- 首页：创建 / 加入 -->
+  <div id="homeScreen">
+    <div class="card">
+      <h2>和朋友一起画画猜词</h2>
+      <p>房主创建房间后会得到一个 6 位邀请码，5 分钟内有效。朋友打开这个页面，输入邀请码和昵称就能直接进房，不用房主确认。轮流当画手，猜对按剩余时间加分。</p>
+    </div>
+    <div class="tabs">
+      <button id="tabCreate" class="active" onclick="switchTab('create')">创建房间</button>
+      <button id="tabJoin" onclick="switchTab('join')">加入房间</button>
+    </div>
+    <div class="card">
+      <div class="field"><label>你的昵称</label><input id="nickname" maxlength="12" placeholder="例如：小红"></div>
+      <div id="createFields">
+        <div class="field"><label>每轮时长</label>
+          <select id="roundTime"><option value="60">60 秒</option><option value="90" selected>90 秒</option><option value="120">120 秒</option></select>
+        </div>
+        <button class="btn-primary" id="createBtn" onclick="createRoom()">创建房间</button>
+      </div>
+      <div id="joinFields" class="hidden">
+        <div class="field"><label>6 位邀请码</label><input id="inviteCode" maxlength="6" inputmode="numeric" placeholder="例如：123456" style="letter-spacing:6px;font-size:22px;text-align:center"></div>
+        <button class="btn-primary" id="joinBtn" onclick="joinRoom()">进入房间</button>
+      </div>
+      <div class="err" id="homeErr"></div>
+    </div>
+  </div>
+
+  <!-- 房间 -->
+  <div id="roomScreen" class="hidden">
+    <div class="code-box" id="codeBox">
+      <div class="label">邀请码（5 分钟内有效，朋友输入这个码就能进房）</div>
+      <div class="code-big" id="codeBig">------</div>
+      <div class="code-count" id="codeCount"></div>
+      <div class="code-actions">
+        <button class="btn-ghost" onclick="copyCode()">复制邀请码</button>
+        <button class="btn-ghost" id="regenBtn" onclick="regenerateCode()">重新生成邀请码</button>
+      </div>
+    </div>
+    <div style="height:12px"></div>
+    <div class="room-head">
+      <div><strong id="roomInfo">房间</strong> <span id="myRole" style="color:#888"></span></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn-green hidden" id="startBtn" onclick="startGame()">开始游戏</button>
+        <button class="btn-green hidden" id="againBtn" onclick="startGame()">再来一局</button>
+        <button class="btn-ghost" onclick="leaveRoom()">离开房间</button>
+      </div>
+    </div>
+    <div style="height:12px"></div>
+    <div class="word-bar" id="wordBar">
+      <div class="cat" id="wordCat">还没有开始游戏</div>
+      <div class="word" id="wordText">等房主点击「开始游戏」</div>
+      <div class="timer" id="wordTimer"></div>
+      <div class="hint" id="wordHint"></div>
+    </div>
+    <div class="layout">
+      <div class="canvas-wrap">
+        <canvas id="canvas" width="900" height="560"></canvas>
+        <div class="tools" id="drawTools">
+          <span style="font-size:14px;color:#666">颜色：</span>
+          <div class="swatch active" style="background:#000" data-c="#000000" onclick="pickColor(this)"></div>
+          <div class="swatch" style="background:#e2572b" data-c="#e2572b" onclick="pickColor(this)"></div>
+          <div class="swatch" style="background:#1a7f4b" data-c="#1a7f4b" onclick="pickColor(this)"></div>
+          <div class="swatch" style="background:#2563eb" data-c="#2563eb" onclick="pickColor(this)"></div>
+          <div class="swatch" style="background:#f59e0b" data-c="#f59e0b" onclick="pickColor(this)"></div>
+          <div class="swatch" style="background:#ec4899" data-c="#ec4899" onclick="pickColor(this)"></div>
+          <div class="swatch" style="background:#8b5cf6" data-c="#8b5cf6" onclick="pickColor(this)"></div>
+          <div class="swatch" style="background:#fff;border:1px solid #ccc" data-c="#ffffff" onclick="pickColor(this)" title="橡皮"></div>
+          <span style="font-size:14px;color:#666;margin-left:8px">粗细：</span>
+          <button class="size-btn" data-s="4" onclick="pickSize(this)">细</button>
+          <button class="size-btn active" data-s="8" onclick="pickSize(this)">中</button>
+          <button class="size-btn" data-s="16" onclick="pickSize(this)">粗</button>
+          <button class="btn-ghost" onclick="clearCanvas(true)">清空画布</button>
+        </div>
+        <div style="font-size:13px;color:#999;margin-top:8px" id="drawHint">只有当画手时才能画画。</div>
+      </div>
+      <div class="side">
+        <div class="players"><h3>玩家</h3><ul id="playerList"></ul></div>
+        <div class="scores"><h3>计分板</h3><ul id="scoreList"></ul></div>
+        <div class="chat"><h3>猜词聊天</h3><div id="chatLog"></div>
+          <div class="chat-row"><input id="chatInput" maxlength="100" placeholder="输入你的答案…" onkeydown="if(event.key==='Enter')sendChat()"><button onclick="sendChat()">发送</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="footer">房主离开后房间解散 · 邀请码过期后已进房的玩家不受影响<br>部署在你自己的服务器上，不经过任何第三方服务</div>
+</div>
+<script>
+let ws=null, myId=null, isHost=false, isDrawer=false, myNickname='';
+let roomCode='', codeExpiresAt=0, codeTimer=null, roundTime=90, timeLeft=0;
+let color='#000000', brushSize=8, drawing=false, lastPos=null;
+
+const $=id=>document.getElementById(id);
+function connect(){
+  const proto=location.protocol==='https:'?'wss:':'ws:';
+  ws=new WebSocket(proto+'//'+location.host);
+  ws.onopen=()=>{ $('homeErr').textContent=''; };
+  ws.onmessage=e=>{ try{ handle(JSON.parse(e.data)); }catch(_){} };
+  ws.onclose=()=>{ if(!$('roomScreen').classList.contains('hidden')) addChat('系统','与服务器断开连接，请刷新页面重新进入。',true); };
+  ws.onerror=()=>{ $('homeErr').textContent='连接服务器失败，请检查网络后刷新重试。'; };
+}
+function send(obj){ if(ws&&ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+function switchTab(t){
+  $('tabCreate').classList.toggle('active',t==='create');
+  $('tabJoin').classList.toggle('active',t==='join');
+  $('createFields').classList.toggle('hidden',t!=='create');
+  $('joinFields').classList.toggle('hidden',t!=='join');
+  $('homeErr').textContent='';
+}
+function createRoom(){
+  const nick=$('nickname').value.trim();
+  if(!nick){ $('homeErr').textContent='请先输入昵称'; return; }
+  myNickname=nick; isHost=true;
+  $('createBtn').disabled=true; $('homeErr').textContent='正在开启房间…';
+  send({type:'create',nickname:nick,roundTime:parseInt($('roundTime').value,10)});
+}
+function joinRoom(){
+  const nick=$('nickname').value.trim();
+  const code=$('inviteCode').value.trim();
+  if(!nick){ $('homeErr').textContent='请先输入昵称'; return; }
+  if(!/^\d{6}$/.test(code)){ $('homeErr').textContent='请输入 6 位数字邀请码'; return; }
+  myNickname=nick; isHost=false;
+  $('joinBtn').disabled=true; $('homeErr').textContent='正在进入房间…';
+  send({type:'join',code,nickname:nick});
+}
+function handle(m){
+  if(m.type==='error'){ $('homeErr').textContent=m.message; $('createBtn').disabled=false; $('joinBtn').disabled=false; return; }
+  if(m.type==='created'||m.type==='joined'){
+    myId=m.playerId; roomCode=m.code; codeExpiresAt=m.codeExpiresAt; roundTime=m.roundTime;
+    $('homeScreen').classList.add('hidden'); $('roomScreen').classList.remove('hidden');
+    $('codeBig').textContent=roomCode;
+    $('regenBtn').classList.toggle('hidden',!isHost);
+    $('startBtn').classList.toggle('hidden',!isHost);
+    $('myRole').textContent=isHost?'（你是房主）':'（你是玩家）';
+    startCodeCountdown(); addChat('系统',isHost?'房间已创建，把 6 位邀请码发给朋友，5 分钟内输入就能进房。':'你已进入房间，等待房主开始游戏。',true);
+    return;
+  }
+  if(m.type==='code_updated'){ roomCode=m.code; codeExpiresAt=m.codeExpiresAt; $('codeBig').textContent=roomCode; startCodeCountdown(); addChat('系统','房主重新生成了邀请码，旧码已失效。',true); return; }
+  if(m.type==='room_state'){ renderPlayers(m.players); if(m.started){$('startBtn').classList.add('hidden');} return; }
+  if(m.type==='round_start'){
+    isDrawer=(m.drawerId===myId); timeLeft=m.timeLeft;
+    $('wordCat').textContent='类别：'+m.category+'　第 '+m.round+' 轮';
+    $('wordText').textContent=isDrawer?('你的词：'+m.word):m.masked;
+    $('wordHint').textContent=isDrawer?'你是画手，在画布上画出来，让大家猜。':'你是猜词者，在聊天框输入答案。';
+    $('drawHint').textContent=isDrawer?'你是画手，可以画画了。':'只有当画手时才能画画。';
+    $('startBtn').classList.add('hidden'); $('againBtn').classList.add('hidden');
+    clearCanvas(false); renderPlayers(m.players); updateTimer();
+    return;
+  }
+  if(m.type==='tick'){ timeLeft=m.timeLeft; updateTimer(); return; }
+  if(m.type==='round_end'){
+    $('wordCat').textContent='本轮结束';
+    $('wordText').textContent='答案：'+m.word;
+    $('wordHint').textContent=m.reason+'，3 秒后进入下一轮';
+    renderPlayers(m.players);
+    if(isHost) $('againBtn').classList.remove('hidden');
+    return;
+  }
+  if(m.type==='chat'){ addChat(m.nickname,m.text,!!m.system); return; }
+  if(m.type==='score_update'){ renderPlayers(m.players); return; }
+  if(m.type==='draw'){ drawRemote(m.draw); return; }
+  if(m.type==='clear'){ clearCanvas(false); return; }
+  if(m.type==='room_closed'){ alert(m.message||'房间已解散'); location.reload(); return; }
+}
+function renderPlayers(players){
+  players=(players||[]).slice().sort((a,b)=>b.score-a.score);
+  $('playerList').innerHTML=players.map(p=>'<li><span>'+esc(p.nickname)+(p.isHost?'<span class="badge">房主</span>':'')+(isDrawer&&p.id===myId?'<span class="badge drawer">画手</span>':'')+'</span><span>'+p.score+' 分</span></li>').join('')||'<li>暂无玩家</li>';
+  $('scoreList').innerHTML=players.map((p,i)=>'<li><span>'+(i+1)+'. '+esc(p.nickname)+'</span><span>'+p.score+' 分</span></li>').join('')||'<li>暂无</li>';
+}
+function updateTimer(){ $('wordTimer').textContent=timeLeft>0?('剩余时间：'+timeLeft+' 秒'):'';
+  $('roomInfo').textContent='房间 · 邀请码 '+roomCode; }
+function startCodeCountdown(){
+  clearInterval(codeTimer);
+  const tick=()=>{
+    const left=Math.max(0,Math.round((codeExpiresAt-Date.now())/1000));
+    const mm=String(Math.floor(left/60)).padStart(2,'0'), ss=String(left%60).padStart(2,'0');
+    $('codeCount').textContent=left>0?('邀请码剩余有效时间：'+mm+':'+ss):'邀请码已过期（已进房的玩家不受影响，房主可重新生成）';
+    if(left<=0) clearInterval(codeTimer);
+  };
+  tick(); codeTimer=setInterval(tick,1000);
+}
+function copyCode(){
+  const done=()=>{ const b=event.target; b.textContent='已复制'; setTimeout(()=>b.textContent='复制邀请码',1500); };
+  if(navigator.clipboard) navigator.clipboard.writeText(roomCode).then(done).catch(()=>{ prompt('邀请码：',roomCode); });
+  else prompt('邀请码：',roomCode);
+}
+function regenerateCode(){ send({type:'regenerate'}); }
+function startGame(){ send({type:'start'}); }
+function leaveRoom(){ location.reload(); }
+function addChat(nick,text,sys){
+  const d=document.createElement('div');
+  d.className=sys?'sys':'';
+  d.innerHTML='<b>'+esc(nick)+'：</b>'+esc(text);
+  $('chatLog').appendChild(d); $('chatLog').scrollTop=$('chatLog').scrollHeight;
+}
+function sendChat(){
+  const v=$('chatInput').value.trim(); if(!v) return;
+  send({type:'chat',text:v}); $('chatInput').value='';
+}
+function esc(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// ---- 画布 ----
+const canvas=$('canvas'), ctx=canvas.getContext('2d');
+ctx.lineCap='round'; ctx.lineJoin='round'; ctx.fillStyle='#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+function canvasPos(e){
+  const r=canvas.getBoundingClientRect();
+  const x=(e.touches?e.touches[0].clientX:e.clientX)-r.left, y=(e.touches?e.touches[0].clientY:e.clientY)-r.top;
+  return {x:x/r.width*canvas.width, y:y/r.height*canvas.height};
+}
+function drawSeg(a,b,c,s){
+  ctx.strokeStyle=c; ctx.lineWidth=s; ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+}
+function drawRemote(d){ if(d&&d.a&&d.b) drawSeg(d.a,d.b,d.c,d.s); }
+canvas.addEventListener('pointerdown',e=>{ if(!isDrawer) return; drawing=true; lastPos=canvasPos(e); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove',e=>{
+  if(!drawing||!isDrawer) return;
+  const p=canvasPos(e); drawSeg(lastPos,p,color,brushSize);
+  send({type:'draw',draw:{a:lastPos,b:p,c:color,s:brushSize}}); lastPos=p;
+});
+['pointerup','pointercancel','pointerleave'].forEach(ev=>canvas.addEventListener(ev,()=>{ drawing=false; lastPos=null; }));
+function pickColor(el){ color=el.dataset.c; document.querySelectorAll('.swatch').forEach(s=>s.classList.remove('active')); el.classList.add('active'); }
+function pickSize(el){ brushSize=parseInt(el.dataset.s,10); document.querySelectorAll('.size-btn').forEach(s=>s.classList.remove('active')); el.classList.add('active'); }
+function clearCanvas(notify){
+  ctx.fillStyle='#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  if(notify) send({type:'clear'});
+}
+connect();
+</script>
+</body>
+</html>
